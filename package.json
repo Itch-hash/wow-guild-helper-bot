@@ -1,0 +1,20 @@
+{
+  "name": "miners-n-diggers-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Discord bot for the Miners n Diggers WoW Forever group: dungeon sign-ups and mat requests.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "setup": "node setup.mjs",
+    "setup:apply": "node setup.mjs --apply",
+    "gamedata": "node gamedata/build.mjs"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
+  }
+}
