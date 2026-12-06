@@ -101,6 +101,28 @@ These gaps in the design were filled with defaults. Tell the user if one turns o
 - **"How it's made" is the `/lookup` answer, scaled:** reagents and raw mats for the amount, with the number of crafts when a recipe makes several per craft. It has no "Used in" and no 📦. Its ✅ and ✏️ work like `/lookup`'s and keep it scaled (custom ids end with the amount: `look:can:i:14046:20`). Its id is kept in `record.extraIds`. When the request closes or expires, its buttons are removed, because a click would reopen the locked thread.
 - Without a thread (the fallback), there's no "how it's made": it would clutter the channel.
 
+## Item icons (2026-12-06)
+
+Agreed with the user in a `/grill-me` session on 2026-12-06 ("sometimes the items in the look-up page lack the visual context"). Every point is a decision the user made.
+
+- **The answer gets the item's inventory icon**, small, in the top-right corner. The autocomplete stays as it is: Discord's autocomplete can only show text.
+  - A recipe item ("Pattern: Runecloth Bag") or a recipe looked up by its own name (Smelt Thorium) shows **the item it makes**. Recipe scrolls share a few generic icons.
+  - A recipe that makes no item (the 180 enchants and 3 Engineering tinkers) shows **its profession's icon** (Enchanting, Engineering). In the game data every enchant has the same healing-hand icon.
+  - The side colour already showed the item's quality before this.
+- **The 🧪 Reagents and 📦 Raw mats in total lists** show each mat's icon in front of it. Discord only puts pictures in text as custom emojis, so these are the bot's own (application) emojis: up to 2,000, not in the server's emoji list. Not on "Used in", "Who might have the mats", "How to learn" or the `/char` lists.
+  - The bot uploads the missing ones on start-up, in the background. An answer shows an icon once its emoji is up.
+  - **It never deletes one**, and warns in the log near 2,000. All 1,296 icons would fit.
+- **`/mats` shows the same corner icon** on the card in #mat-requests, the board in the thread, "how it's made" and the archived board, for items the crafting data knows. A request stores only the item's name, so the icon is looked up from the name every time. Requests typed as free text get none. Open boards get it at their next change: no forced redraw.
+- **Where the icons come from:** Forever's own tables only.
+  - `Item.IconFileDataID`. When that's 0 (armour and weapons), the item's first appearance: `ItemModifiedAppearance` with the lowest `OrderIndex`, then `ItemAppearance.DefaultIconFileDataID`.
+  - A profession's icon is `SkillLine.SpellIconFileID`.
+  - The file name comes from `ManifestInterfaceData`, lowercased, without `.blp`.
+- **Where the pictures come from:** a link to Blizzard's icon server (`render.worldofwarcraft.com/us/icons/56/<name>.jpg`), or to Wowhead's image server (`wow.zamimg.com/images/wow/icons/large/<name>.jpg`) for the ones Blizzard lacks.
+  - Discord fetches the picture itself; the bot only downloads each mat icon once, to upload it as an emoji. That isn't scraping Wowhead's pages.
+  - `npm run gamedata` checks once which server has each icon and stores the link. An icon neither has gets no picture, never a broken one.
+  - On build 1.60.1.71309: 1,250 on Blizzard's server, 46 on Wowhead's (mostly Forever's new Skyborne and Hyjal armour), and 2 items with none.
+- No guide text changed, and no `setup:apply` was needed.
+
 ## Stages
 
 Each stage gets smoke-test checks and a working deploy.

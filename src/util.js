@@ -263,17 +263,20 @@ async function deleteMessages(channel, ids) {
   }
 }
 
-/** Joins lines for an embed field, dropping the last ones if they'd go over Discord's 1024-character limit. */
-export function fitField(lines) {
-  const all = lines.join('\n');
+/**
+ * Joins lines (or a list's entries, with `separator`) for an embed field, dropping the last ones if they'd go over
+ * Discord's 1024-character limit. Whole entries only, so an emoji or a link is never cut in half.
+ */
+export function fitField(lines, separator = '\n') {
+  const all = lines.join(separator);
   if (all.length <= 1024) return all;
   const kept = [];
   for (const line of lines) {
     const more = `…and ${lines.length - kept.length - 1} more`;
-    if ([...kept, line, more].join('\n').length > 1024) break;
+    if ([...kept, line, more].join(separator).length > 1024) break;
     kept.push(line);
   }
-  return [...kept, `…and ${lines.length - kept.length} more`].join('\n');
+  return [...kept, `…and ${lines.length - kept.length} more`].join(separator);
 }
 
 // ---------- Threads ----------
