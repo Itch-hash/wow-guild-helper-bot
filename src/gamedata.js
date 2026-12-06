@@ -1,4 +1,5 @@
-// WoW Forever crafting data for /lookup and /char recipe: recipes, reagents, recipe items and trade goods categories.
+// WoW Forever crafting data for /lookup, /mats and /char recipe: recipes, reagents, recipe items, trade goods
+// categories and icons.
 // All of it is WoW Forever's own game data: nothing from vanilla or Classic.
 // It lives in gamedata/crafting.json, built by `npm run gamedata` (gamedata/build.mjs), and is loaded once at startup.
 // Without that file the bot still runs; /lookup says the data isn't built yet.
@@ -24,6 +25,8 @@ export const version = data?.version ?? null;
 const items = data?.items ?? {};
 const recipes = data?.recipes ?? {};
 const recipeItems = data?.recipeItems ?? {};
+const professionIcons = data?.professionIcons ?? {};
+const icons = data?.icons ?? {}; // icon file id -> link to its picture (Blizzard's icon server, else Wowhead's)
 
 // Indexes, built once.
 const making = new Map(); // item id -> recipe ids that create it
@@ -49,6 +52,33 @@ export const kindOf = (itemId) => items[itemId]?.kind ?? null;
 
 export const wowheadItem = (id) => `https://www.wowhead.com/forever/item=${id}`;
 export const wowheadSpell = (id) => `https://www.wowhead.com/forever/spell=${id}`;
+
+// ---------- Icons ----------
+
+/** An item's icon file id, or null when no image server has its picture. */
+export const itemIcon = (itemId) => items[itemId]?.icon ?? null;
+/** The link to an icon's picture (56x56), by its file id, or null. */
+export const iconUrl = (fileId) => icons[fileId] ?? null;
+
+/**
+ * The picture for an answer about `subject` (user's decisions, 2026-12-06): an item's own icon; for a recipe or a
+ * recipe item, the icon of the item it makes (recipe scrolls share a few generic icons); for a recipe that makes no item
+ * (an enchant), its profession's icon, because the game gives every enchant one generic icon. Null when there's none.
+ */
+export function iconOf(subject) {
+  if (!subject) return null;
+  const taught = subject.type === 'item' ? recipeItems[subject.id] : null;
+  if (subject.type === 'item' && !taught) return iconUrl(itemIcon(subject.id));
+  const r = recipes[taught ? taught.teaches : subject.id];
+  if (!r) return null;
+  return iconUrl(r.makes ? itemIcon(r.makes) : professionIcons[r.prof]);
+}
+
+/** Every icon a reagent uses, once each: [[fileId, link], ...]. Those are the icons in /lookup's mat lists. */
+export function reagentIcons() {
+  const ids = new Set([...using.keys()].map(itemIcon).filter((fileId) => fileId && icons[fileId]));
+  return [...ids].map((fileId) => [fileId, icons[fileId]]);
+}
 
 // ---------- Names and search ----------
 

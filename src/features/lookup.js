@@ -7,6 +7,9 @@
 //   ✅ I can make this   which of your characters know the recipe (stored with the characters, in chars.js)
 //   ✏️ Add a note        your own note on the item, one per person. Manage Messages can also remove other people's.
 //   📦 Request this      a form that posts a /mats request (mats.js handles it: mats:ask:<value>)
+// Its picture (2026-12-06): the item's icon in the top-right corner (see game.iconOf), and each mat in the 🧪 Reagents
+// and 📦 Raw mats lists gets its icon as one of the bot's own emojis (emojis.js). If those emojis ever pushed an answer
+// over Discord's 6,000-character limit, it's drawn without them.
 // Custom ids carry what the answer is about, as its autocomplete value: look:can:i:14046, look:note:r:20010,
 // and their forms look:knew:<value>, look:noted:<value>. So the buttons keep working after a restart.
 // /mats posts the same answer under a request's board, scaled to the amount asked for ("how it's made"). Its custom
@@ -25,8 +28,10 @@ import {
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
+  embedLength,
 } from 'discord.js';
 import { LOOKUP_CHANNEL, PRIMARY_PROFESSIONS, SECONDARY_PROFESSIONS } from '../../config.mjs';
+import { emojiOf, loadEmojis } from '../emojis.js';
 import * as game from '../gamedata.js';
 import { save, table } from '../store.js';
 import { relative } from '../time.js';
@@ -41,6 +46,7 @@ const NOTES_SHOWN = 3;
 
 const PROFESSIONS = [...PRIMARY_PROFESSIONS, ...SECONDARY_PROFESSIONS];
 const profEmoji = (name) => PROFESSIONS.find((p) => p.name === name)?.emoji ?? '🔨';
+const EMBED_LIMIT = 6000;
 const QUALITY_COLORS = [0x9d9d9d, 0xffffff, 0x1eff00, 0x0070dd, 0xa335ee, 0xff8000];
 const REP_NOTE = "Reputation and Merchant's Favor costs aren't in the game files: check Wowhead.";
 // Forever's own trade goods categories, as shown on a mat's answer.
@@ -73,6 +79,11 @@ export async function autocomplete(interaction) {
   await interaction.respond(choices);
 }
 
+// The mat icons: the bot's own emojis, loaded (and the missing ones uploaded in the background) on start-up.
+export async function onReady(client) {
+  await loadEmojis(client);
+}
+
 const isLookupChannel = (channel) => channel?.name?.toLowerCase() === LOOKUP_CHANNEL;
 
 export async function execute(interaction) {
@@ -102,8 +113,8 @@ export async function execute(interaction) {
  * An answer: an embed for a crafted item, a mat, a recipe item or a recipe that makes no item, with its buttons.
  * Mentions in it never ping: embeds don't notify anyone.
  */
-export function render(guild, subject, { amount = null } = {}) {
-  const ctx = { guild, amount };
+export function render(guild, subject, { amount = null, emojis = true } = {}) {
+  const ctx = { guild, amount, emojis };
   let embed;
   let link;
   if (subject.type === 'recipe') {
@@ -121,7 +132,8 @@ export function render(guild, subject, { amount = null } = {}) {
   }
   if (amount) embed.setDescription([`🛠️ **How it's made**, for ${amount}`, embed.data.description].filter(Boolean).join('\n'));
   addNotes(embed, noteKey(subject));
-  embed.setFooter({ text: footerText() }).setTimestamp();
+  embed.setFooter({ text: footerText() }).setTimestamp().setThumbnail(game.iconOf(subject));
+  if (emojis && embedLength(embed.toJSON()) > EMBED_LIMIT) return render(guild, subject, { amount, emojis: false });
 
   const row = new ActionRowBuilder();
   if (game.recipesOf(subject).length) {
@@ -150,6 +162,8 @@ function footerText() {
 const qualityColor = (itemId) => QUALITY_COLORS[game.item(itemId)?.q ?? 1] ?? QUALITY_COLORS[1];
 const title = (text) => text.slice(0, 256);
 const linked = (itemId) => `[${game.itemName(itemId)}](${game.wowheadItem(itemId)})`;
+/** A mat's icon, as an emoji and a space, in the mat lists. */
+const iconText = (ctx, itemId) => (ctx.emojis ? emojiOf(itemId) : '');
 
 /** A crafted item: each recipe that makes it. */
 function craftedEmbed(ctx, itemId, made) {
@@ -208,7 +222,7 @@ function addRecipeFields(ctx, embed, r, labelled) {
 
   const reagents = r.reagents.map(([id, n]) => {
     const crafted = game.isBrokenDown(id, r) ? ` 🔨 ${game.recipesMaking(id)[0].prof}` : '';
-    return `${n * crafts}× ${linked(id)}${crafted}`;
+    return `${iconText(ctx, id)}${n * crafts}× ${linked(id)}${crafted}`;
   });
   embed.addFields({ name: head(`🧪 Reagents${forAmount}`), value: reagents.length ? fitField(reagents) : 'None' });
 
@@ -216,8 +230,8 @@ function addRecipeFields(ctx, embed, r, labelled) {
   const brokeDown =
     raw.length !== r.reagents.length || raw.some(([id, n], i) => String(r.reagents[i]?.[0]) !== id || r.reagents[i][1] * crafts !== n);
   if (brokeDown) {
-    const list = raw.map(([id, n]) => `${n}× ${game.itemName(id)}`).join(', ');
-    embed.addFields({ name: head(`📦 Raw mats in total${forAmount}`), value: list.length > 1024 ? `${list.slice(0, 1020)}…` : list });
+    const list = fitField(raw.map(([id, n]) => `${iconText(ctx, id)}${n}× ${game.itemName(id)}`), ', ');
+    embed.addFields({ name: head(`📦 Raw mats in total${forAmount}`), value: list });
   }
 
   const gatherers = gatherersText(ctx, raw);

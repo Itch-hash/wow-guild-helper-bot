@@ -13,7 +13,9 @@ dungeon runs and supplies each other mats. The bot account is **Certified Digger
 - `npm run gamedata`: rebuilds `gamedata/crafting.json` (the `/lookup` data) from the latest WoW Forever build. Run it after a Forever patch, then restart the bot. Downloads are cached in `gamedata/.cache/` (gitignored).
 - Node 22.12, discord.js **14.28.1** (pinned). There's no build step: plain ESM JavaScript.
 - `.env` holds `discord_token`, `application_id` and `public_key`. **Never print the token.** Optional `TZ=Area/City` sets the bot's default timezone.
-- Hosting: the user's Windows PC for now. Keep the code portable for a later move to a VPS.
+- Hosting: an **Oracle Cloud server** (the user's VCN; the user mentioned it on 2026-12-06, it used to be their Windows PC). Going live means getting the code and `gamedata/crafting.json` onto that server and restarting the bot there.
+  - `setup.mjs` and the `dev/` live checks only use Discord's REST API, so they can run from the user's PC while the bot is online on Oracle.
+  - **Never `npm start` on the PC while the Oracle copy runs**: `src/lock.js` only stops a second copy on the same machine.
 
 ## Files
 
@@ -26,14 +28,15 @@ dungeon runs and supplies each other mats. The bot account is **Certified Digger
 | `src/features/mats.js` | `/mats` mat/craft request board, linked up with the crafting data (`linkUp`, `whoToPing`, "how it's made"), and the 📦 Request this form (`mats:ask:<value>` / `mats:asked:<value>`) |
 | `src/features/chars.js` | `/char` per-user WoW character list (main first) and the recipes each character knows (`/char recipe`, prefix `char` for its form); exports `charsOf`, `mainOf`, `withChar`, `cleanName`, `charMenu`, `onCharsChange`, and for ✅ `craftersOf`, `toggleKnown`, `knowsForm`, `readKnowsForm` |
 | `src/features/timezone.js` | `/timezone` per-user timezone; exports `zoneOf`, `zoneNote` |
-| `src/features/lookup.js` | `/lookup` answers with ✅, ✏️ and 📦 buttons (prefix `look`; 📦 goes to mats) and the notes; exports `render(guild, subject, { amount })` (with `amount`: scaled for a request, ids end `:<amount>`, no 📦) |
-| `src/gamedata.js` | Loads `gamedata/crafting.json` once (`GAMEDATA_FILE` overrides it): `search` (with typo matching), `resolve`, `recipesOf`/`findRecipes`/`searchRecipes`, `rawMats` (breaks crafted reagents down, never through cooldown recipes or leather/herb/enchanting upgrades), `kindOf`, `gatheredWith` |
-| `gamedata/build.mjs` | Builds `gamedata/crafting.json` from WoW Forever's own client tables on wago.tools, nothing else (no vanilla, no Classic). Alliance only |
+| `src/features/lookup.js` | `/lookup` answers with ✅, ✏️ and 📦 buttons (prefix `look`; 📦 goes to mats), the notes, the item's icon in the corner and mat emojis; exports `render(guild, subject, { amount })` (with `amount`: scaled for a request, ids end `:<amount>`, no 📦). Its `onReady` loads the emojis |
+| `src/emojis.js` | The bot's own emojis for the mat icons (`i<iconFileId>`): `loadEmojis` on start (uploads the missing ones in the background, never deletes, warns near 2,000), `emojiOf(itemId)` |
+| `src/gamedata.js` | Loads `gamedata/crafting.json` once (`GAMEDATA_FILE` overrides it): `search` (with typo matching), `resolve`, `recipesOf`/`findRecipes`/`searchRecipes`, `rawMats` (breaks crafted reagents down, never through cooldown recipes or leather/herb/enchanting upgrades), `kindOf`, `gatheredWith`, and icons: `iconOf(subject)` (the corner picture), `itemIcon`, `iconUrl`, `reagentIcons` |
+| `gamedata/build.mjs` | Builds `gamedata/crafting.json` from WoW Forever's own client tables on wago.tools, nothing else (no vanilla, no Classic). Alliance only. Also each item's and profession's icon, with a link to its picture on Blizzard's icon server, else Wowhead's (checked once per icon, remembered in `gamedata/.cache/icon-hosts.json`) |
 | `docs/lookup-design.md` | The agreed `/lookup` design and its 3 stages. Read it before touching lookup, `/char recipe` or the `/mats` link-up |
 | `src/lock.js` | Single-instance lock (named pipe on Windows, abstract socket on Linux, freed by the OS even on a hard kill). `index.js` takes it before logging in; a second copy exits and names the holder's process id |
 | `src/time.js` | Time parsing/formatting. Timezone-aware via `Intl`, never uses the machine's local `Date` methods |
 | `src/store.js` | JSON persistence in `data/store.json` (tables `runs`, `mats` keyed by card message id; `timezones`, `chars`, `known` keyed by user id; `notes` keyed by item/recipe). Holds **only active data** (see below). `BOT_DATA_DIR` overrides the folder |
-| `src/util.js` | Board channel lookup, role lookup, `canManage`, `ephemeral`, thread helpers (start/post/add/rename/close, `reopenClickedThread`), the board lifecycle shared by runs and mats (`postBoard`, `postThreadExtra`, `boardIdOf`, `showBoard`, `redrawBoard(s)`, `finishBoard`, `migrateRecords`), `fitField` (keeps embed fields under 1024 chars), `touch`, and `tidyBoards` (startup `pruneBoards`, then `rescueBoards` + `expireBoards` now and hourly) |
+| `src/util.js` | Board channel lookup, role lookup, `canManage`, `ephemeral`, thread helpers (start/post/add/rename/close, `reopenClickedThread`), the board lifecycle shared by runs and mats (`postBoard`, `postThreadExtra`, `boardIdOf`, `showBoard`, `redrawBoard(s)`, `finishBoard`, `migrateRecords`), `fitField` (keeps embed fields under 1024 chars, cutting at whole lines or list entries), `touch`, and `tidyBoards` (startup `pruneBoards`, then `rescueBoards` + `expireBoards` now and hourly) |
 | `dev/` | Smoke test, read-only live checks and the one-time declutter script. See `dev/README.md` |
 
 ## Feature pattern
@@ -94,11 +97,12 @@ that the shared helpers in `util.js` take.
   - "Who can make it": ✅ marked characters first (`@user (Char, Alt)`), then "might be able to" for others with the profession role. "Who might have the mats" uses the gathering role for each mat's Forever trade goods category. That needs the **Server Members Intent**: the user switched it on in the Developer Portal on 2026-12-03, and `index.js` requests `GuildMembers` and loads the member list on start. If the list can't load, answers mention the role instead. If the intent is ever switched off, login fails with "disallowed intents" and the log says how to fix it.
   - Buttons (custom ids carry the subject value, `look:can:i:14046`): ✅ **I can make this** (one char + one recipe toggles; otherwise a form `look:knew:<value>` with one multi-select per recipe), ✏️ **Add a note** (form `look:noted:<value>`; one note per person, 200 chars; Manage Messages also gets a menu to remove others' notes), 📦 **Request this** (`mats:ask:<value>`, see /mats), Wowhead. Any click redraws the answer (a snapshot, "as of" in the footer).
   - Notes are stored in `notes[key][userId]`; a recipe item and the item its recipe makes share a key.
+  - **Icons** (user's decisions 2026-12-06, details in `docs/lookup-design.md`): the item's icon in the top-right corner (a recipe or recipe item shows what it makes, an enchant its profession's icon), and in 🧪 Reagents and 📦 Raw mats each mat's icon as one of the bot's own emojis. `/mats` cards, boards and archived boards show the same corner icon. Pictures are links to Blizzard's icon server, or Wowhead's for the 46 it lacks (mostly Forever's new armour sets).
   - Public in #crafting-lookup, private elsewhere. Never pings (a request made with 📦 does, like `/mats`).
 
 ## Decisions the user made (don't re-ask)
 
-- discord.js, plain JS. Hosted on the user's PC for now.
+- discord.js, plain JS. Hosted on an Oracle Cloud server (it was the user's PC until 2026-12).
 - Role self-assignment uses **Discord's built-in Channels & Roles picker** (Community mode ON), managed by `setup.mjs`, not a bot role picker.
 - Boards must be interactive for everyone; only the host/requester closes them.
 - `store.json` keeps only live data; finished boards are deleted from it, not archived. Don't add history to it without asking.
@@ -126,7 +130,7 @@ that the shared helpers in `util.js` take.
 - `Board thread … is unavailable: Unknown Channel` in the log means someone deleted a board's thread. The board falls back to a full board in the channel (see Fallbacks).
 - Logs go to stdout only, so they're lost when the terminal closes.
 - **Denying @everyone Send Messages also blocks slash commands there:** Discord locks the whole message box. #crafting-lookup was set up that way on 2026-12-03 and nobody could use `/lookup` in it. Use `noThreads` (posting allowed, no threads) in `LAYOUT` for a channel where commands must work; `setup.mjs` lifts the old Send Messages deny.
-- Tests: `dev/smoke.mjs` (fake Discord, no network, 26 checks; `/lookup` uses a small fixture written into `BOT_DATA_DIR`). Run it after any board, `/char` or `/lookup` change: `rm -rf "$TEMP/mnd-test" && BOT_DATA_DIR="$TEMP/mnd-test" node dev/smoke.mjs`.
+- Tests: `dev/smoke.mjs` (fake Discord, no network, 28 checks; `/lookup` uses a small fixture written into `BOT_DATA_DIR`). Run it after any board, `/char` or `/lookup` change: `rm -rf "$TEMP/mnd-test" && BOT_DATA_DIR="$TEMP/mnd-test" node dev/smoke.mjs`.
 - Pre-launch guide names for WoW Forever's new dungeons are in `DUNGEONS`. Only 8 of 9 were found; the user may need to correct them.
 
 ## Deployed 2026-11-18 ~21:45: `/char` and the declutter
@@ -167,6 +171,15 @@ that the shared helpers in `util.js` take.
 - The user restarted the bot (one copy, started 2:06 AM) and applied the two guide updates. A dry run afterwards showed 0 changes.
 - Not yet seen live: any of it. Watch the first linked-up request (the crafter ping, the "how it's made" message, its buttons going on Received).
 
+## Built 2026-12-06: item icons (not live yet)
+
+- Grilled with the user the same day (`/grill-me`). Every decision is in `docs/lookup-design.md` under "Item icons".
+- `gamedata/crafting.json` rebuilt from Forever build **1.60.1.71309** (was 71139). Same items, recipes and recipe items; 4 recipes changed their reagents (SAF-T Tabs and SAF-T Copper Bomb take Linen Cloth instead of a Linen Cloak; Skywall Souffle and Pincer Bites take Mild Spices instead of Simple Flour, and the souffle 1 Small Egg instead of 2).
+  - Icons: 1,296 (1,250 on Blizzard's server, 46 on Wowhead's). Two items have no picture (Cloudy and Azure Stormsewn Vest: their icon's file name has a space).
+  - 531 reagents use 435 icons, so the bot needs 435 emojis.
+- Smoke test: 28 checks pass. Every answer (24,580: each item and recipe at no amount, 1, 20 and 9,999) was measured with every emoji, 9 members on every role, 9 people marking everything and 9 full notes: the largest is 4,607 characters (4,111 without emojis), under Discord's 6,000. Above 6,000 an answer is drawn without emojis.
+- To go live: get the code and `crafting.json` onto the Oracle server and restart the bot. No `setup:apply`. On its first start it uploads the 435 emojis in the background (the log says when it's done). Watch the first answers and cards for the pictures.
+
 ## Ideas offered, not built yet
 
 - Start the bot automatically on Windows login.
@@ -174,7 +187,6 @@ that the shared helpers in `util.js` take.
 - Run reminders ~15 min before start.
 - A small append-only `data/history.jsonl` (one line per finished board) if the group ever wants stats. The user chose deletion instead, so ask first.
 - `/who <role>` lookup.
-- "Log in with Battle.net" to import characters into `chars`, once Blizzard documents the WoW Forever profile API. Needs a Blizzard dev client and a public HTTPS callback (so the VPS first).
-- Move to a ~$5/mo VPS.
+- "Log in with Battle.net" to import characters into `chars`, once Blizzard documents the WoW Forever profile API. Needs a Blizzard dev client and a public HTTPS callback (the Oracle server could host it).
 - `git init` (`.gitignore` already excludes `.env`, `node_modules/`, `data/`).
 - Wire `dev/smoke.mjs` up as `npm test`.

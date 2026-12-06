@@ -12,16 +12,17 @@ const ROOT = path.join(import.meta.dirname, '..');
 
 // A few real recipes, trimmed, in the Forever-only format: a bag whose bolts break down into cloth, leather that must
 // not break down through Leatherworking's leather upgrade, a transmute (cooldown) that must not be broken down either,
-// smelting, an item two recipes make, and an enchant that makes no item.
+// smelting, an item two recipes make, and an enchant that makes no item. Every item but Test Helm has an icon.
 const FIXTURE = {
   version: { forever: '1.60.1.71139', faction: 'Alliance', built: '2026-12-04' },
   items: {
-    14046: { name: 'Runecloth Bag', q: 1 }, 14048: { name: 'Bolt of Runecloth', q: 1, kind: 'cloth' }, 14047: { name: 'Runecloth', q: 1, kind: 'cloth' },
-    8170: { name: 'Rugged Leather', q: 1, kind: 'leather' }, 4304: { name: 'Thick Leather', q: 1, kind: 'leather' },
-    14341: { name: 'Rune Thread', q: 1, kind: 'cloth' }, 14468: { name: 'Pattern: Runecloth Bag', q: 1 },
-    12360: { name: 'Arcanite Bar', q: 2, kind: 'metal' }, 12359: { name: 'Thorium Bar', q: 1, kind: 'metal' }, 10620: { name: 'Thorium Ore', q: 1, kind: 'metal' },
-    3575: { name: 'Iron Bar', q: 1, kind: 'metal' }, 12363: { name: 'Arcane Crystal', q: 2, kind: 'metal' }, 99002: { name: 'Test Helm', q: 4 },
-    11176: { name: 'Large Brilliant Shard', q: 3, kind: 'enchanting' },
+    14046: { name: 'Runecloth Bag', q: 1, icon: 133652 }, 14048: { name: 'Bolt of Runecloth', q: 1, kind: 'cloth', icon: 132903 },
+    14047: { name: 'Runecloth', q: 1, kind: 'cloth', icon: 132905 }, 8170: { name: 'Rugged Leather', q: 1, kind: 'leather', icon: 134256 },
+    4304: { name: 'Thick Leather', q: 1, kind: 'leather', icon: 134257 }, 14341: { name: 'Rune Thread', q: 1, kind: 'cloth', icon: 132912 },
+    14468: { name: 'Pattern: Runecloth Bag', q: 1, icon: 134939 }, 12360: { name: 'Arcanite Bar', q: 2, kind: 'metal', icon: 133228 },
+    12359: { name: 'Thorium Bar', q: 1, kind: 'metal', icon: 133221 }, 10620: { name: 'Thorium Ore', q: 1, kind: 'metal', icon: 134579 },
+    3575: { name: 'Iron Bar', q: 1, kind: 'metal', icon: 133220 }, 12363: { name: 'Arcane Crystal', q: 2, kind: 'metal', icon: 134133 },
+    99002: { name: 'Test Helm', q: 4 }, 11176: { name: 'Large Brilliant Shard', q: 3, kind: 'enchanting', icon: 132883 },
   },
   recipes: {
     18405: { name: 'Runecloth Bag', prof: 'Tailoring', makes: 14046, count: 1, reagents: [[14048, 5], [8170, 2], [14341, 1]], tools: [], station: 'Loom', cooldown: 0, learn: { how: 'item', items: [14468], skill: 215 } },
@@ -34,6 +35,13 @@ const FIXTURE = {
     20010: { name: 'Enchant Bracer - Superior Strength', prof: 'Enchanting', makes: null, count: 0, reagents: [[11176, 2]], tools: [], station: null, cooldown: 0, learn: { how: 'other' } },
   },
   recipeItems: { 14468: { teaches: 18405, skill: 215, spec: null, rep: null } },
+  professionIcons: { Tailoring: 136249, Enchanting: 136244 },
+  icons: Object.fromEntries(
+    [133652, 132903, 132905, 134256, 134257, 132912, 134939, 133228, 133221, 134579, 133220, 134133, 132883, 136249, 136244].map((fileId) => [
+      fileId,
+      `https://render.worldofwarcraft.com/us/icons/56/icon${fileId}.jpg`,
+    ]),
+  ),
 };
 fs.mkdirSync(process.env.BOT_DATA_DIR, { recursive: true });
 process.env.GAMEDATA_FILE = path.join(process.env.BOT_DATA_DIR, 'crafting.json');
@@ -955,6 +963,96 @@ c = click('asker', bag, 'mats:ask:i:1');
 await mats.handleComponent(c);
 assert.match(c.replies[0].content, /out of date/);
 console.log('✓ 📦 Request this: form with Mail to for 2+ characters, posts a linked-up /mats request');
+
+// ---------- Icons ----------
+const icon = (fileId) => FIXTURE.icons[fileId];
+const thumb = (payload) => (payload.embeds[0].toJSON?.() ?? payload.embeds[0]).thumbnail?.url;
+const answerFor = (value) => lookup.render(guild, game.resolve(value));
+assert.equal(thumb(answerFor('i:14046')), icon(133652), "an item's own icon");
+assert.equal(thumb(answerFor('Pattern: Runecloth Bag')), icon(133652), 'a recipe item shows the item it makes');
+assert.equal(thumb(answerFor('Smelt Thorium')), icon(133221), 'a recipe shows the item it makes');
+assert.equal(thumb(answerFor('r:20010')), icon(136244), "an enchant shows its profession's icon");
+assert.equal(thumb(answerFor('Thorium Ore')), icon(134579), 'a mat shows its own');
+assert.equal(thumb(answerFor('Test Helm')), undefined, 'no picture, no thumbnail');
+assert.equal(thumb(lookup.render(guild, game.resolve('i:14046'), { amount: 3 })), icon(133652), "how it's made has it too");
+await mats.execute(slash('req', { item: 'thorium bar', amount: 5 }, matsChannel));
+[r, rCard] = latest();
+const iconBoard = find(channels.get(r.threadId), r.threadBoardId);
+assert.equal(thumb(rCard.payload), icon(133221), 'on the card');
+assert.equal(thumb(iconBoard.payload), icon(133221), 'on the board');
+assert.equal(thumb(find(channels.get(r.threadId), r.extraIds[0]).payload), icon(133221), "on how it's made");
+await mats.handleComponent(click('req', iconBoard, 'mats:pledge'));
+await mats.handleComponent(submit('helper', iconBoard, `mats:pledged:${newest(matTable)}`, { amount: '2' }));
+assert.equal(thumb(rCard.payload), icon(133221), 'still there after a redraw');
+await mats.handleComponent(click('req', iconBoard, 'mats:cancel'));
+assert.equal(thumb(matArchive.messages.list.at(-1).payload), icon(133221), 'the archived board keeps it');
+await mats.execute(slash('req', { item: 'Enchant Bracer - Superior Strength', amount: 1 }, matsChannel));
+assert.equal(thumb(latest()[1].payload), icon(136244), "an enchant request: its profession's icon");
+await mats.execute(slash('req', { item: 'Mystery Goo', amount: 1 }, matsChannel));
+assert.equal(thumb(latest()[1].payload), undefined, 'an unknown item has none');
+console.log("✓ icons: an item's own, what a recipe makes, an enchant's profession, none without one; on /mats cards, boards and archives");
+
+// ---------- Mat icons as the bot's emojis ----------
+const emojis = await load('src/emojis.js');
+function appEmojis(list, { failOn = null } = {}) {
+  const created = [];
+  return {
+    created,
+    manager: {
+      async fetch() { return new Collection(list.map((e) => [e.id, e])); },
+      async create({ attachment, name }) {
+        if (attachment === failOn) throw new Error('Invalid image');
+        const e = { id: String(9_000 + list.length), name };
+        list.push(e);
+        created.push([name, attachment]);
+        return e;
+      },
+      async delete() { throw new Error('the bot never deletes an emoji'); },
+    },
+  };
+}
+const fetchImage = async (url) => `picture of ${url}`;
+const owned = [{ id: '111', name: 'party' }, ...Array.from({ length: 1998 }, (_, i) => ({ id: `x${i}`, name: `other${i}` }))];
+let app = appEmojis(owned);
+const warnings = [];
+const warn = console.warn;
+console.warn = (...args) => warnings.push(args.join(' '));
+let loaded = await emojis.loadEmojis({ application: { emojis: app.manager } }, { fetchImage });
+await loaded.uploading;
+console.warn = warn;
+assert.equal(app.created.length, 1, 'stops at the 2,000 limit');
+assert.ok(warnings.some((w) => /limit/.test(w)), 'and says so');
+// After that (or after a patch), the next start uploads only what's missing, and never deletes anything.
+owned.splice(1, 1998);
+owned.push({ id: '222', name: 'i132905' }); // Runecloth's was uploaded before
+app = appEmojis(owned, { failOn: `picture of ${icon(134133)}` });
+loaded = await emojis.loadEmojis({ application: { emojis: app.manager } }, { fetchImage });
+await loaded.uploading;
+const reagentIconIds = [132903, 132905, 134256, 132912, 134257, 134579, 133220, 133221, 134133, 133228, 132883];
+assert.equal(app.created.length, reagentIconIds.length - 3, 'every reagent icon but the one already up, the one up before and the one that failed');
+assert.ok(!app.created.some(([name]) => name === 'i132905'));
+assert.ok(app.created.every(([name, picture]) => picture === `picture of ${icon(Number(name.slice(1)))}`), "each one is its icon's picture");
+assert.ok(!app.created.some(([name]) => ['i133652', 'i134939', 'i136244'].includes(name)), 'only reagent icons');
+const emojiFor = (fileId) => owned.find((e) => e.name === `i${fileId}`);
+const withEmojis = JSON.stringify(answerFor('i:14046').embeds[0].toJSON());
+const boltEmoji = emojiFor(132903);
+for (const bit of [
+  `<:i132903:${boltEmoji.id}> 5× [Bolt of Runecloth]`,
+  `<:i134256:${emojiFor(134256).id}> 2× [Rugged Leather]`,
+  `<:i132905:222> 20× Runecloth, <:i134256:${emojiFor(134256).id}> 2× Rugged Leather, <:i132912:${emojiFor(132912).id}> 1× Rune Thread`,
+]) {
+  assert.ok(withEmojis.includes(bit), `the mat lists show ${bit}`);
+}
+assert.match(JSON.stringify(answerFor('i:12360').embeds[0].toJSON()), /\\n1× \[Arcane Crystal\]/, 'a failed upload: no emoji, the line stays');
+assert.ok(!/<:i\d+:\d+>/.test(JSON.stringify(answerFor('i:14046').embeds[0].toJSON().fields.filter((f) => !/Reagents|Raw mats/.test(f.name)))), 'only the mat lists get emojis');
+app = appEmojis(owned);
+await (await emojis.loadEmojis({ application: { emojis: app.manager } }, { fetchImage })).uploading;
+assert.deepEqual(app.created.map(([name]) => name), ['i134133'], 'the failed one is tried again on the next start');
+// Raw mats that don't fit are cut at a whole entry, never in the middle of an emoji.
+const longList = fitField(Array.from({ length: 60 }, (_, i) => `<:i132905:123456789012345678${i}> ${i}× Runecloth`), ', ');
+assert.ok(longList.length <= 1024);
+assert.match(longList, /\d× Runecloth, …and \d+ more$/);
+console.log("✓ mat icons: the bot's own emojis, uploaded once each, only reagents, never deleted, stops at the limit, retried after a failure");
 
 console.log('\nAll smoke checks passed.');
 process.exit(0);

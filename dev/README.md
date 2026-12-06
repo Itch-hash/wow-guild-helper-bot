@@ -10,11 +10,13 @@ Needs an empty store folder, so delete it first:
 rm -rf "$TEMP/mnd-test" && BOT_DATA_DIR="$TEMP/mnd-test" node dev/smoke.mjs
 ```
 
-`smoke.mjs` (26 checks): cards in the channel and full boards in standalone threads, clicks, 📣 pings, done / cancel /
+`smoke.mjs` (28 checks): cards in the channel and full boards in standalone threads, clicks, 📣 pings, done / cancel /
 received / expiry going to the archive channels, no-archive and no-thread fallbacks, deleted threads, migrating
 old records (`copyId`), `/char` with characters on runs and mats, `/char recipe`, `/lookup` (search, raw mats,
 public/private answers, Forever data only, ✅ I can make this, ✏️ notes) and the `/mats` link-up (item autocomplete,
-crafter and gathering-role pings, "how it's made" under the board, 📦 Request this) against a small made-up crafting file.
+crafter and gathering-role pings, "how it's made" under the board, 📦 Request this), item icons (the corner picture on
+answers, cards, boards and archives) and the mat emojis (uploaded once, never deleted, the 2,000 limit) against a small
+made-up crafting file.
 
 ## Live checks (read-only, use the bot token from `.env`)
 

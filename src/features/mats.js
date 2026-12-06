@@ -11,6 +11,8 @@
 //   - for a crafted item or an enchant, the /lookup answer scaled to the amount goes under the board in the thread
 //     ("how it's made"), so the card and the board keep their size
 // 📦 Request this on a /lookup answer (mats:ask:<value>, form mats:asked:<value>) posts a request the same way.
+// A known item also gets its icon in the corner of the card and the board (and so of the archived board), the same
+// picture as its /lookup answer. It's looked up by the request's name every time, so older requests get it too.
 
 import {
   ActionRowBuilder,
@@ -78,6 +80,8 @@ const MAX_AMOUNT = 10_000;
 const mailToOf = (req) => req.mailTo ?? mainOf(req.requesterId);
 const senderOf = (pledge) => pledge.from ?? mainOf(pledge.userId);
 const fromText = (name) => (name ? ` from **${name}**` : '');
+/** The item's icon, for the card and the board: null for a name the crafting data doesn't know. */
+const iconOf = (req) => (game.ready ? game.iconOf(requestable(game.resolve(req.item))) : null);
 
 export const command = new SlashCommandBuilder()
   .setName('mats')
@@ -132,6 +136,7 @@ function render(req) {
   const embed = new EmbedBuilder()
     .setTitle(`🔨 ${req.amount}x ${req.item}${suffix}`.slice(0, 256))
     .setColor(color)
+    .setThumbnail(iconOf(req))
     .setDescription(
       [
         `👤 Requested by ${mention(req.requesterId)}`,
@@ -183,6 +188,7 @@ function card(req) {
   const embed = new EmbedBuilder()
     .setTitle(`🔨 ${req.amount}x ${req.item}`.slice(0, 256))
     .setColor(sent >= req.amount ? COLORS.full : COLORS.open)
+    .setThumbnail(iconOf(req))
     .setDescription(
       [
         `👤 ${mention(req.requesterId)}${mailTo ? ` · 📮 Mail to **${mailTo}**` : ''}`,

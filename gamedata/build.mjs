@@ -8,6 +8,11 @@
 // Classic (the user's decision, 2026-12-04). Where things drop or sell isn't in the client, so answers link to Wowhead.
 // Recipe items that only the other faction can use are left out, because the whole group plays Alliance.
 // Never scrape Wowhead for this: they don't allow it. The bot only links to it.
+//
+// Icons (2026-12-06): each item's icon, and each profession's (shown for enchants), also come from Forever's tables.
+// Discord can't show the game's own image files, so the bot links each icon's picture on Blizzard's icon server, or on
+// Wowhead's image server for the few Blizzard lacks. This script checks once which server has each icon (one HEAD
+// request each, remembered in gamedata/.cache/icon-hosts.json) and stores the link. An icon neither has gets none.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -203,12 +208,88 @@ function readRecipeItems(t, recipes, raceMask) {
   return recipeItems;
 }
 
+// ---------- Icons ----------
+
+// Where an icon's picture is, by its name (inv_ingot_07). Both serve 56x56 JPGs, and need the name in lowercase.
+const ICON_HOSTS = [
+  ['Blizzard', (name) => `https://render.worldofwarcraft.com/us/icons/56/${name}.jpg`],
+  ['Wowhead', (name) => `https://wow.zamimg.com/images/wow/icons/large/${name}.jpg`],
+];
+const HOSTS_FILE = path.join(CACHE, 'icon-hosts.json');
+
+/**
+ * Each item's icon file id: Item.IconFileDataID, or for the armour and weapons that have none there, the default icon
+ * of the item's first appearance (ItemModifiedAppearance with the lowest OrderIndex, then ItemAppearance).
+ */
+function itemIconIds(t) {
+  const items = byId(t.Item);
+  const appearances = byId(t.ItemAppearance);
+  const firstLook = new Map();
+  for (const m of t.ItemModifiedAppearance) {
+    const seen = firstLook.get(m.ItemID);
+    if (!seen || Number(m.OrderIndex) < Number(seen.OrderIndex)) firstLook.set(m.ItemID, m);
+  }
+  return (itemId) =>
+    Number(items.get(String(itemId))?.IconFileDataID) ||
+    Number(appearances.get(firstLook.get(String(itemId))?.ItemAppearanceID)?.DefaultIconFileDataID) ||
+    null;
+}
+
+/** An icon's name from its file id (Interface\ICONS\INV_Ingot_07.blp is inv_ingot_07), or null. */
+function iconNames(t) {
+  const files = byId(t.ManifestInterfaceData);
+  return (fileId) => files.get(String(fileId))?.FileName?.toLowerCase().replace(/\.blp$/, '') || null;
+}
+
+/**
+ * Whether a picture is there: true, false, or null when the server couldn't be reached (so it's checked again next time).
+ */
+async function online(url) {
+  try {
+    const res = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': 'miners-n-diggers-gamedata' }, signal: AbortSignal.timeout(15_000) });
+    if (res.status >= 500) return null;
+    return res.ok && Boolean(res.headers.get('content-type')?.startsWith('image/'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The picture's link for each icon name, on the first server that has it. Found links are remembered between runs;
+ * icons no server has are checked again next run, in case a server adds them after a patch.
+ */
+async function hostIcons(names) {
+  const found = fs.existsSync(HOSTS_FILE) ? JSON.parse(fs.readFileSync(HOSTS_FILE, 'utf8')) : {};
+  // Names with other characters (one Forever icon has a space) aren't served anywhere.
+  const todo = [...names].filter((name) => !found[name] && /^[a-z0-9_-]+$/.test(name));
+  const unchecked = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < todo.length) {
+      const name = todo[next++];
+      for (const [, link] of ICON_HOSTS) {
+        const there = await online(link(name));
+        if (there === null) unchecked.push(name);
+        if (there !== false) {
+          if (there) found[name] = link(name);
+          break;
+        }
+      }
+    }
+  };
+  if (todo.length) log(`Checking ${todo.length} icons on the image servers...`);
+  await Promise.all(Array.from({ length: 5 }, worker));
+  fs.mkdirSync(CACHE, { recursive: true });
+  fs.writeFileSync(HOSTS_FILE, JSON.stringify(found, null, 1));
+  return { found, unchecked };
+}
+
 // ---------- Putting it together ----------
 
 const FOREVER_TABLES = [
   'SkillLine', 'SkillLineAbility', 'SpellName', 'SpellEffect', 'SpellReagents', 'SpellTotems', 'TotemCategory',
   'SpellCastingRequirements', 'SpellFocusObject', 'SpellCooldowns', 'Item', 'ItemSparse', 'ItemEffect', 'ItemXItemEffect',
-  'Faction', 'ChrRaces',
+  'Faction', 'ChrRaces', 'ItemModifiedAppearance', 'ItemAppearance', 'ManifestInterfaceData',
 ];
 
 const build = arg('build') ?? (await latestBuild('wowf'));
@@ -240,14 +321,35 @@ for (const r of Object.values(recipes)) {
 for (const id of Object.keys(recipeItems)) wanted.add(Number(id));
 const sparse = byId(t.ItemSparse);
 const itemRows = byId(t.Item);
+const iconIdOf = itemIconIds(t);
 const items = {};
 for (const id of [...wanted].sort((a, b) => a - b)) {
   const s = sparse.get(String(id));
   if (!s) continue;
   const row = itemRows.get(String(id));
   const kind = row?.ClassID === '7' ? TRADE_GOODS[row.SubclassID] : undefined;
-  items[id] = { name: s.Display_lang, q: Number(s.OverallQualityID), ...(kind && { kind }) };
+  const icon = iconIdOf(id);
+  items[id] = { name: s.Display_lang, q: Number(s.OverallQualityID), ...(kind && { kind }), ...(icon && { icon }) };
 }
+// A profession's icon, for recipes that make no item: the game gives every enchant the same generic icon.
+const professionIcons = {};
+for (const s of t.SkillLine) {
+  if (s.ParentSkillLineID === '0' && PROFESSIONS.includes(s.DisplayName_lang) && Number(s.SpellIconFileID)) {
+    professionIcons[s.DisplayName_lang] = Number(s.SpellIconFileID);
+  }
+}
+
+// Each icon's picture. An item or profession whose icon no server has gets none.
+const nameOfIcon = iconNames(t);
+const iconIds = new Set([...Object.values(items).map((i) => i.icon), ...Object.values(professionIcons)].filter(Boolean));
+const { found, unchecked } = await hostIcons(new Set([...iconIds].map(nameOfIcon).filter(Boolean)));
+const icons = {};
+for (const fileId of [...iconIds].sort((a, b) => a - b)) {
+  const link = found[nameOfIcon(fileId)];
+  if (link) icons[fileId] = link;
+}
+for (const i of Object.values(items)) if (i.icon && !icons[i.icon]) delete i.icon;
+for (const [prof, fileId] of Object.entries(professionIcons)) if (!icons[fileId]) delete professionIcons[prof];
 
 // One entry per line, so a rebuild's changes are easy to read in a diff.
 const section = (obj) => `{\n${Object.entries(obj).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(',\n')}\n  }`;
@@ -255,13 +357,20 @@ const version = { forever: build, faction: FACTION, built: new Date().toISOStrin
 fs.writeFileSync(
   OUT,
   `{\n  "version": ${JSON.stringify(version)},\n  "items": ${section(items)},\n  "recipes": ${section(recipes)},\n` +
-    `  "recipeItems": ${section(recipeItems)}\n}\n`,
+    `  "recipeItems": ${section(recipeItems)},\n  "professionIcons": ${section(professionIcons)},\n  "icons": ${section(icons)}\n}\n`,
 );
 
 const list = Object.values(recipes);
 const count = (how) => list.filter((r) => r.learn.how === how).length;
+const links = Object.values(icons);
+const on = (host) => links.filter((l) => new URL(l).hostname === new URL(ICON_HOSTS.find(([h]) => h === host)[1]('x')).hostname).length;
+const missing = Object.entries(items).filter(([, i]) => !i.icon);
 log(
   `Wrote ${path.relative(process.cwd(), OUT)}: ${list.length} recipes, ${Object.keys(recipeItems).length} recipe items, ` +
     `${Object.keys(items).length} items.\n` +
-    `  Learned: ${count('auto')} with the profession, ${count('item')} from recipe items, ${count('other')} some other way (most likely a trainer).`,
+    `  Learned: ${count('auto')} with the profession, ${count('item')} from recipe items, ${count('other')} some other way (most likely a trainer).\n` +
+    `  Icons: ${links.length} (${on('Blizzard')} on Blizzard's server, ${on('Wowhead')} on Wowhead's). ` +
+    `${missing.length} item${missing.length === 1 ? ' has' : 's have'} no picture` +
+    `${missing.length ? `: ${missing.slice(0, 5).map(([, i]) => i.name).join(', ')}${missing.length > 5 ? '…' : ''}` : ''}.` +
+    `${unchecked.length ? `\n  ${unchecked.length} icons couldn't be checked (server unreachable): run it again later.` : ''}`,
 );
